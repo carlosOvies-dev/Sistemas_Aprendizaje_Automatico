@@ -1,24 +1,46 @@
-# Modelo de aprobación de tarjetas de crédito
+# Modelo de Aprobación de Tarjetas de Crédito
 
-## Descripción de lo que hace el programa
-Este proyecto desarrolla un modelo de Machine Learning de **Regresión Logística** integrado en un `Pipeline` de `scikit-learn` para predecir si una solicitud de tarjeta de crédito será rechazada (`1`) o aprobada (`0`) a partir de los datos personales y socioeconómicos del solicitante.
+Proyecto de clasificación supervisada en **Scikit-learn** cuyo objetivo es predecir el riesgo de rechazo (`1 = Denegada`, `0 = Concedida`) en solicitudes de tarjetas de crédito a partir de datos personales y socioeconómicos del cliente.
 
-El cuaderno `tarjetas_credito_carlos_ovies.ipynb` descarga el dataset **Credit Card Details** de Kaggle (`Credit_card.csv` y `Credit_card_label.csv`) y cubre las siguientes fases:
-* Carga, unión de tablas y control de duplicados.
-* Análisis razonado de valores nulos y limpieza de variables.
-* Codificación de variables categóricas (incluyendo `TargetEncoder`).
-* División estratificada en entrenamiento (80%) y test (20%).
-* Construcción del `Pipeline` completo, tratamiento del desbalance de clases y comparación con `DummyClassifier`.
-* Evaluación con métricas de clasificación, matriz de confusión y conclusiones de negocio.
+## El reto
+El dataset **Credit Card Details** de Kaggle (`1.548` solicitudes) presenta varios desafíos habituales en problemas reales de banca:
+* **Fuerte desbalanceo de clases:** 88,7 % de solicitudes aprobadas frente a solo un 11,3 % rechazadas.
+* **Anomalías en los datos:** valores negativos en fechas, código artificial (`365243`) para identificar a clientes jubilados, valores extremos (*outliers*) en ingresos y perfiles idénticos con decisiones contradictorias.
+* **Criterio ético y de negocio:** descarte razonado de variables sensibles (`GENDER`, `Marital_status`) y redundantes (`Family_Members`, con correlación de `0.89` frente a `CHILDREN`).
 
-## Guía de instalación paso a paso
-1. Clona el repositorio y entra en la carpeta de este proyecto:
+## Arquitectura del Pipeline
+Todo el flujo de preprocesamiento y modelado se ha encapsulado dentro de un único `Pipeline` tras una división estratificada **80 % entrenamiento / 20 % test** (`stratify=y`, `random_state=42`) para garantizar reproducibilidad y cero fuga de datos (*data leakage*):
+
+1. **Limpieza personalizada (`LimpiadorDatosClientes`):** transformador propio (`BaseEstimator`, `TransformerMixin`) que convierte días a años, corrige el código de jubilados y etiqueta ocupaciones faltantes de pensionistas.
+2. **Preprocesamiento por ramas (`ColumnTransformer`):**
+   * **Numéricas asimétricas (`Annual_income`, `anios_trabajados`):** imputación por mediana + `np.log1p` + `RobustScaler`.
+   * **Edad (`edad_anios`):** imputación por mediana + discretización en 4 cuartiles (`KBinsDiscretizer`).
+   * **Numéricas discretas (`CHILDREN`):** imputación por mediana + `StandardScaler`.
+   * **Binarias y nominales:** `OneHotEncoder` (`drop='if_binary'` y `handle_unknown='ignore'`).
+   * **Alta cardinalidad (`Type_Occupation`):** `TargetEncoder(cv=5)` + `StandardScaler`.
+3. **Selección y modelado:** `SelectKBest(f_classif)` + `LogisticRegression(class_weight='balanced')`, optimizados con `GridSearchCV` (validación cruzada estratificada de 5 pliegues) y ajuste de umbral con `TunedThresholdClassifierCV`.
+
+## Resultados principales (Conjunto de Test · 310 clientes)
+
+| Métrica | Valor en Test | Interpretación |
+| :--- | :---: | :--- |
+| **ROC-AUC** | **0.6588** | Superior al `0.6030` de validación cruzada (sin sobreajuste). |
+| **Recall (Denegada · 1)** | **66 %** | Detecta 23 de los 35 clientes de riesgo reales (`TP = 23`, `FN = 12`). |
+| **Precisión (Concedida · 0)** | **94 %** | Cuando el modelo aprueba una tarjeta, acierta en 183 de 195 casos. |
+| **Precisión (Denegada · 1)** | **20 %** | Genera 92 falsas alarmas sobre 275 clientes buenos (`FP = 92`). |
+
+### Conclusión de negocio
+Aunque la metodología es rigurosa y el modelo ordena mejor que el azar (`AUC = 0.66`), **no es apto para automatizar rechazos en producción** debido al alto volumen de falsas alarmas. La limitación reside en la ausencia de variables financieras críticas (historial de impagos, deudas activas, tipo de contrato). Como siguientes pasos se propone incorporar dichos datos y evaluar algoritmos no lineales como **Random Forest** o **XGBoost**.
+
+## Cómo ejecutar el proyecto en local
+
+1. Clona el repositorio y accede a la carpeta del proyecto:
    ```bash
-   git clone [https://github.com/carlosOvies-dev/Sistemas_Aprendizaje_Automatico.git](https://github.com/carlosOvies-dev/Sistemas_Aprendizaje_Automatico.git)
+   git clone https://github.com/carlosOvies-dev/Sistemas_Aprendizaje_Automatico.git
    cd Sistemas_Aprendizaje_Automatico/02_tarjetas_credito
    ```
-2. Crea el entorno virtual e instala todas las dependencias con `uv`:
+2. Crea el entorno virtual e instala las dependencias con `uv`:
    ```bash
    uv sync
    ```
-3. Abre `tarjetas_credito_carlos_ovies.ipynb` en VS Code, selecciona el entorno de Python `.venv` de esta carpeta y ejecuta las celdas en orden. Los datos se descargan automáticamente con `kagglehub`.
+3. Abre el cuaderno en VS Code o Jupyter, selecciona el kernel de `.venv` y ejecuta todas las celdas en orden (el dataset se descarga automáticamente con `kagglehub`).

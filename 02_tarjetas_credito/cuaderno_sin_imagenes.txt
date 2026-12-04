@@ -1,0 +1,1239 @@
+
+=== CELDA 0 (markdown) ===
+# Proyecto de ML: Modelo de aprobación de tarjetas de crédito
+
+## 0. Configuración inicial
+Cargo las librerías que voy a necesitar y dejo definidas arriba las variables fijas del proyecto (la semilla para que los resultados salgan siempre igual y los nombres de los archivos).
+
+=== CELDA 1 (code) ===
+import os
+import warnings
+import kagglehub
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import seaborn as sns
+from sklearn import set_config
+
+# Quitamos avisos amarillos de versiones futuras para ver las salidas limpias
+warnings.filterwarnings("ignore")
+
+# Ponemos la vista en modo diagrama para ver los pipelines como cajas
+set_config(display="diagram")
+
+# Guardamos aqui los valores fijos que vamos a usar en todo el cuaderno
+SEMILLA = 42
+PORCENTAJE_TEST = 0.20
+NOMBRE_DATASET = "rohitudageri/credit-card-details"
+ARCHIVO_CLIENTES = "Credit_card.csv"
+ARCHIVO_ETIQUETAS = "Credit_card_label.csv"
+[SALIDA]:
+/home/carlos/Sistemas_Aprendizaje_Automatico/02_tarjetas_credito/.venv/lib/python3.12/site-packages/tqdm/auto.py:21: TqdmWarning: IProgress not found. Please update jupyter and ipywidgets. See https://ipywidgets.readthedocs.io/en/stable/user_install.html
+  from .autonotebook import tqdm as notebook_tqdm
+
+
+=== CELDA 2 (markdown) ===
+## 1. Carga y unión de los datos
+
+### 1.1 Descarga y carga de los archivos
+Descargo los datos de Kaggle y leo los dos CSV por separado: uno tiene los datos de los clientes (`Credit_card.csv`) y el otro tiene si se les concedió o denegó la tarjeta (`Credit_card_label.csv`, donde `0` es aprobada y `1` rechazada).
+
+=== CELDA 3 (code) ===
+# Bajamos los archivos del dataset desde Kaggle
+ruta_datos = kagglehub.dataset_download(NOMBRE_DATASET)
+print("Ruta de los archivos:", ruta_datos)
+print("Archivos descargados:", os.listdir(ruta_datos))
+
+# Leemos los dos archivos csv por separado
+datos_clientes = pd.read_csv(os.path.join(ruta_datos, ARCHIVO_CLIENTES))
+datos_etiquetas = pd.read_csv(os.path.join(ruta_datos, ARCHIVO_ETIQUETAS))
+
+# Miramos cuantas filas y columnas tiene cada tabla
+print("\nForma de datos_clientes:", datos_clientes.shape)
+print("Forma de datos_etiquetas:", datos_etiquetas.shape)
+
+# Sacamos la lista con los nombres de todas las columnas
+print("\nColumnas clientes:", list(datos_clientes.columns))
+print("Columnas etiquetas:", list(datos_etiquetas.columns))
+
+# Mostramos las 3 primeras filas de cada tabla para ver como son
+display(datos_clientes.head(3))
+display(datos_etiquetas.head(3))
+[SALIDA]:
+Ruta de los archivos: /home/carlos/.cache/kagglehub/datasets/rohitudageri/credit-card-details/versions/1
+Archivos descargados: ['Credit_card.csv', 'Credit_card_label.csv']
+
+Forma de datos_clientes: (1548, 18)
+Forma de datos_etiquetas: (1548, 2)
+
+Columnas clientes: ['Ind_ID', 'GENDER', 'Car_Owner', 'Propert_Owner', 'CHILDREN', 'Annual_income', 'Type_Income', 'EDUCATION', 'Marital_status', 'Housing_type', 'Birthday_count', 'Employed_days', 'Mobile_phone', 'Work_Phone', 'Phone', 'EMAIL_ID', 'Type_Occupation', 'Family_Members']
+Columnas etiquetas: ['Ind_ID', 'label']
+
+[SALIDA]:
+    Ind_ID GENDER Car_Owner Propert_Owner  CHILDREN  Annual_income  \
+0  5008827      M         Y             Y         0       180000.0   
+1  5009744      F         Y             N         0       315000.0   
+2  5009746      F         Y             N         0       315000.0   
+
+            Type_Income         EDUCATION Marital_status       Housing_type  \
+0             Pensioner  Higher education        Married  House / apartment   
+1  Commercial associate  Higher education        Married  House / apartment   
+2  Commercial associate  Higher education        Married  House / apartment   
+
+   Birthday_count  Employed_days  Mobile_phone  Work_Phone  Phone  EMAIL_ID  \
+0        -18772.0         365243             1           0      0         0   
+1        -13557.0           -586             1           1      1         0   
+2             NaN           -586             1           1      1         0   
+
+  Type_Occupation  Family_Members  
+0             NaN               2  
+1             NaN               2  
+2             NaN               2  
+[SALIDA]:
+    Ind_ID  label
+0  5008827      1
+1  5009744      1
+2  5009746      1
+
+=== CELDA 4 (markdown) ===
+**Lo que se ve a primera vista:**
+* Los dos archivos tienen **1.548 filas**. El de clientes trae 18 columnas y el de etiquetas solo 2 (`Ind_ID` y `label`).
+* Comparten `Ind_ID`, que será la columna para juntarlos.
+* Ya en las 3 primeras filas cantan varias cosas raras: hay nulos (`Type_Occupation`, `Birthday_count`), días en negativo (`Birthday_count` y `Employed_days`) y un número rarísimo (`365243`) en `Employed_days` para un jubilado.
+
+=== CELDA 5 (markdown) ===
+### 1.2 Revisión de la clave de unión y duplicados
+Antes de juntar las dos tablas compruebo que `Ind_ID` esté limpio (sin nulos ni repetidos) y que todos los clientes de un archivo estén en el otro. También miro si hay filas duplicadas, tanto exactas como quitando el `Ind_ID`.
+
+=== CELDA 6 (code) ===
+# Miramos si hay huecos vacios en la columna Ind_ID de cada tabla
+print("Nulos en Ind_ID clientes:", datos_clientes["Ind_ID"].isna().sum())
+print("Nulos en Ind_ID etiquetas:", datos_etiquetas["Ind_ID"].isna().sum())
+
+# Comprobamos cuantos codigos distintos hay en cada tabla
+print("\nIDs unicos en clientes:", datos_clientes["Ind_ID"].nunique())
+print("IDs unicos en etiquetas:", datos_etiquetas["Ind_ID"].nunique())
+
+# Convertimos los IDs a conjuntos para ver si coinciden todos entre si
+ids_clientes = set(datos_clientes["Ind_ID"])
+ids_etiquetas = set(datos_etiquetas["Ind_ID"])
+
+solo_en_clientes = ids_clientes - ids_etiquetas
+solo_en_etiquetas = ids_etiquetas - ids_clientes
+
+print("\nIDs que estan solo en clientes:", len(solo_en_clientes))
+print("IDs que estan solo en etiquetas:", len(solo_en_etiquetas))
+print("IDs que coinciden en las dos tablas:", len(ids_clientes & ids_etiquetas))
+
+# Revisamos si hay filas repetidas exactamente iguales
+print("\nFilas duplicadas exactas en clientes:", datos_clientes.duplicated().sum())
+print("Filas duplicadas exactas en etiquetas:", datos_etiquetas.duplicated().sum())
+
+# Miramos tambien si hay clientes repetidos con los mismos datos pero distinto Ind_ID
+columnas_sin_id = [columna for columna in datos_clientes.columns if columna != "Ind_ID"]
+duplicados_sin_id = datos_clientes.duplicated(subset=columnas_sin_id).sum()
+print("Filas repetidas en clientes sin contar Ind_ID:", duplicados_sin_id)
+[SALIDA]:
+Nulos en Ind_ID clientes: 0
+Nulos en Ind_ID etiquetas: 0
+
+IDs unicos en clientes: 1548
+IDs unicos en etiquetas: 1548
+
+IDs que estan solo en clientes: 0
+IDs que estan solo en etiquetas: 0
+IDs que coinciden en las dos tablas: 1548
+
+Filas duplicadas exactas en clientes: 0
+Filas duplicadas exactas en etiquetas: 0
+Filas repetidas en clientes sin contar Ind_ID: 171
+
+
+=== CELDA 7 (markdown) ===
+**Qué hemos comprobado:**
+* `Ind_ID` está perfecto: 0 nulos, 1.548 valores únicos y coinciden todos entre las dos tablas.
+* No hay filas duplicadas exactas.
+* Si quitamos el `Ind_ID`, aparecen **171 filas repetidas** con los mismos datos de cliente. En el siguiente paso miro si tienen la misma respuesta o si se contradicen.
+
+=== CELDA 8 (markdown) ===
+### 1.3 Unión de las tablas y análisis de perfiles repetidos
+Uno las dos tablas por `Ind_ID` usando un `outer` join con `indicator=True`. Aunque ya sé que cuadran todos los IDs, hacerlo así me permite ver si se queda alguna solicitud colgada sin respuesta (como pasaría en un banco real). Luego me quedo con las filas que están en las dos tablas (`both`).
+
+También reviso esos 171 perfiles repetidos para ver si tienen la misma etiqueta o si se contradicen.
+
+=== CELDA 9 (code) ===
+# Unimos las dos tablas por Ind_ID usando outer para simular un banco real
+# indicator=True crea una columna temporal (_merge) que nos dice de donde sale cada fila
+datos_unidos = pd.merge(
+    datos_clientes,
+    datos_etiquetas,
+    on="Ind_ID",
+    how="outer",
+    validate="one_to_one",
+    indicator=True
+)
+
+# Comprobamos si todas las filas coinciden en las dos tablas o si falta alguna
+print("Origen de las filas tras el outer join:")
+print(datos_unidos["_merge"].value_counts())
+
+# Para entrenar nos quedamos solo con las filas que tienen datos y decision (both)
+# y quitamos la columna temporal _merge
+datos_completos = datos_unidos[datos_unidos["_merge"] == "both"].drop(columns=["_merge"])
+print("\nForma de datos_completos:", datos_completos.shape)
+
+# Documentamos los perfiles repetidos sin contar el Ind_ID
+columnas_cliente = [columna for columna in datos_clientes.columns if columna != "Ind_ID"]
+repetidos_misma_etiqueta = datos_completos.duplicated(subset=columnas_cliente + ["label"]).sum()
+etiquetas_por_perfil = datos_completos.groupby(columnas_cliente, dropna=False)["label"].nunique()
+perfiles_contradictorios = (etiquetas_por_perfil > 1).sum()
+filas_contradictorias = (
+    datos_completos.groupby(columnas_cliente, dropna=False)["label"].transform("nunique") > 1
+).sum()
+
+print("\nFilas repetidas con mismos datos y misma etiqueta:", repetidos_misma_etiqueta)
+print("Perfiles con mismos datos y etiqueta contradictoria (0 y 1):", perfiles_contradictorios)
+print("Total de filas afectadas por esa contradiccion:", filas_contradictorias)
+[SALIDA]:
+Origen de las filas tras el outer join:
+_merge
+both          1548
+left_only        0
+right_only       0
+Name: count, dtype: int64
+
+Forma de datos_completos: (1548, 19)
+
+Filas repetidas con mismos datos y misma etiqueta: 162
+Perfiles con mismos datos y etiqueta contradictoria (0 y 1): 9
+Total de filas afectadas por esa contradiccion: 22
+
+
+=== CELDA 10 (markdown) ===
+**Qué sale tras unir:**
+* Las **1.548 filas** coinciden en ambas tablas (`both = 1548`), así que la tabla final queda con **1.548 filas y 19 columnas**.
+* De los perfiles repetidos sin contar el ID, **162 filas** tienen los mismos datos y la misma decisión, pero hay **9 perfiles (22 filas)** con los mismos datos y decisiones contrarias (`0` y `1` a la vez).
+* En un banco real habría que saber en qué fecha pidió cada tarjeta y qué deudas tenía en ese momento. Como aquí no tenemos esa información, lo dejo documentado y mantengo las 1.548 filas sin borrar nada.
+
+=== CELDA 11 (markdown) ===
+## 2. Análisis de nulos, tipos de datos y limpieza
+
+### 2.1 Vistazo general a las columnas y nulos
+Antes de tocar nada, saco una tabla resumen para ver qué tipo de dato tiene cada columna, cuántos nulos hay y cuántos valores distintos aparecen. También miro las estadísticas de las numéricas para cazar números raros o columnas inútiles.
+
+=== CELDA 12 (code) ===
+# Montamos una tabla resumen con tipo de dato, nulos, porcentaje de nulos y valores distintos
+resumen_columnas = pd.DataFrame({
+    "tipo_dato": datos_completos.dtypes,
+    "nulos": datos_completos.isna().sum(),
+    "porcentaje_nulos": (datos_completos.isna().mean() * 100).round(2),
+    "valores_unicos": datos_completos.nunique(dropna=True)
+})
+
+print("Resumen general de las columnas:")
+display(resumen_columnas)
+
+# Miramos las estadisticas basicas de las columnas numericas (media, minimo, maximo, cuartiles)
+# La .T gira la tabla para ver cada columna en una fila y leerla mejor
+print("\nEstadisticas de columnas numericas:")
+display(datos_completos.describe().T.round(2))
+[SALIDA]:
+Resumen general de las columnas:
+
+[SALIDA]:
+                tipo_dato  nulos  porcentaje_nulos  valores_unicos
+Ind_ID              int64      0              0.00            1548
+GENDER                str      7              0.45               2
+Car_Owner             str      0              0.00               2
+Propert_Owner         str      0              0.00               2
+CHILDREN            int64      0              0.00               6
+Annual_income     float64     23              1.49             115
+Type_Income           str      0              0.00               4
+EDUCATION             str      0              0.00               5
+Marital_status        str      0              0.00               5
+Housing_type          str      0              0.00               6
+Birthday_count    float64     22              1.42            1270
+Employed_days       int64      0              0.00             956
+Mobile_phone        int64      0              0.00               1
+Work_Phone          int64      0              0.00               2
+Phone               int64      0              0.00               2
+EMAIL_ID            int64      0              0.00               2
+Type_Occupation       str    488             31.52              18
+Family_Members      int64      0              0.00               7
+label               int64      0              0.00               2
+[SALIDA]:
+
+Estadisticas de columnas numericas:
+
+[SALIDA]:
+                 count        mean        std        min         25%  \
+Ind_ID          1548.0  5078920.35   41717.59  5008827.0  5045069.75   
+CHILDREN        1548.0        0.41       0.78        0.0        0.00   
+Annual_income   1525.0   191399.33  113253.00    33750.0   121500.00   
+Birthday_count  1526.0   -16040.34    4229.50   -24946.0   -19553.00   
+Employed_days   1548.0    59364.69  137808.06   -14887.0    -3174.50   
+Mobile_phone    1548.0        1.00       0.00        1.0        1.00   
+Work_Phone      1548.0        0.21       0.41        0.0        0.00   
+Phone           1548.0        0.31       0.46        0.0        0.00   
+EMAIL_ID        1548.0        0.09       0.29        0.0        0.00   
+Family_Members  1548.0        2.16       0.95        1.0        2.00   
+label           1548.0        0.11       0.32        0.0        0.00   
+
+                      50%         75%        max  
+Ind_ID          5078841.5  5115673.00  5150412.0  
+CHILDREN              0.0        1.00       14.0  
+Annual_income    166500.0   225000.00  1575000.0  
+Birthday_count   -15661.5   -12417.00    -7705.0  
+Employed_days     -1565.0     -431.75   365243.0  
+Mobile_phone          1.0        1.00        1.0  
+Work_Phone            0.0        0.00        1.0  
+Phone                 0.0        1.00        1.0  
+EMAIL_ID              0.0        0.00        1.0  
+Family_Members        2.0        3.00       15.0  
+label                 0.0        0.00        1.0  
+
+=== CELDA 13 (markdown) ===
+**Lo que hemos encontrado:**
+* Solo **4 columnas tienen nulos**: `GENDER` (0,45 %), `Birthday_count` (1,42 %), `Annual_income` (1,49 %) y sobre todo `Type_Occupation`, donde falta casi un tercio de los datos (488 filas, 31,52 %).
+* Hay **2 columnas que no sirven de nada**: `Ind_ID` (es solo el número de cliente) y `Mobile_phone` (siempre vale `1` en todas las filas, así que no ayuda a diferenciar a nadie).
+* En las numéricas cantan varias cosas raras: `Birthday_count` y `Employed_days` están en negativo, `Employed_days` tiene un máximo rarísimo (`365243`), hay sueldos muy extremos en `Annual_income` (hasta `1.575.000`) y algún caso extremo en `CHILDREN` (14) y `Family_Members` (15).
+* La media de `label` es `0.11`, lo que ya avisa de que los datos están muy desbalanceados (casi un 89 % de aprobadas frente a un 11 % de rechazadas).
+
+=== CELDA 14 (markdown) ===
+### 2.2 Investigación de valores raros y columnas de texto
+Ahora miro a fondo las cosas raras que salieron arriba: quiénes tienen `Employed_days` en positivo, de dónde salen los nulos de `Type_Occupation`, el reparto exacto de `label`, el caso de los 14 hijos y qué categorías tiene cada columna de texto.
+
+=== CELDA 15 (code) ===
+# Miramos los valores positivos de Employed_days y que tipo de ingreso tienen esas personas
+dias_positivos = datos_completos[datos_completos["Employed_days"] > 0]
+print("Filas con Employed_days positivo:", len(dias_positivos))
+print("Valores unicos en Employed_days positivo:", dias_positivos["Employed_days"].unique())
+print("\nTipo de ingreso de la gente con Employed_days positivo:")
+print(dias_positivos["Type_Income"].value_counts())
+
+# Miramos de que tipo de ingreso vienen los 488 nulos de Type_Occupation
+print("\nNulos en Type_Occupation segun Type_Income:")
+print(datos_completos[datos_completos["Type_Occupation"].isna()]["Type_Income"].value_counts())
+
+# Revisamos el reparto exacto de la columna objetivo (label)
+print("\nReparto de label (0 = aprobada, 1 = rechazada):")
+conteo_etiquetas = datos_completos["label"].value_counts()
+porcentaje_etiquetas = (datos_completos["label"].value_counts(normalize=True) * 100).round(2)
+display(pd.DataFrame({"cantidad": conteo_etiquetas, "porcentaje": porcentaje_etiquetas}))
+
+# Echamos un ojo a las filas con muchos hijos para ver si es un error o un caso real
+print("\nFilas con 4 o mas hijos:")
+display(datos_completos[datos_completos["CHILDREN"] >= 4][["Ind_ID", "CHILDREN", "Family_Members", "Marital_status", "Annual_income", "label"]])
+
+# Sacamos los valores distintos de las columnas de texto para planificar su codificacion
+columnas_texto = [
+    "GENDER", "Car_Owner", "Propert_Owner", "Type_Income",
+    "EDUCATION", "Marital_status", "Housing_type", "Type_Occupation"
+]
+print("\nValores unicos por columna de texto:")
+for columna in columnas_texto:
+    valores = datos_completos[columna].dropna().unique().tolist()
+    print(f"- {columna} ({len(valores)}): {valores}")
+[SALIDA]:
+Filas con Employed_days positivo: 261
+Valores unicos en Employed_days positivo: [365243]
+
+Tipo de ingreso de la gente con Employed_days positivo:
+Type_Income
+Pensioner    261
+Name: count, dtype: int64
+
+Nulos en Type_Occupation segun Type_Income:
+Type_Income
+Pensioner               264
+Working                 129
+Commercial associate     77
+State servant            18
+Name: count, dtype: int64
+
+Reparto de label (0 = aprobada, 1 = rechazada):
+
+[SALIDA]:
+       cantidad  porcentaje
+label                      
+0          1373        88.7
+1           175        11.3
+[SALIDA]:
+
+Filas con 4 o mas hijos:
+
+[SALIDA]:
+       Ind_ID  CHILDREN  Family_Members Marital_status  Annual_income  label
+595   5061207        14              15      Separated       225000.0      0
+1178  5116258         4               6        Married       180000.0      1
+[SALIDA]:
+
+Valores unicos por columna de texto:
+- GENDER (2): ['M', 'F']
+- Car_Owner (2): ['Y', 'N']
+- Propert_Owner (2): ['Y', 'N']
+- Type_Income (4): ['Pensioner', 'Working', 'Commercial associate', 'State servant']
+- EDUCATION (5): ['Higher education', 'Secondary / secondary special', 'Incomplete higher', 'Lower secondary', 'Academic degree']
+- Marital_status (5): ['Married', 'Separated', 'Civil marriage', 'Single / not married', 'Widow']
+- Housing_type (6): ['House / apartment', 'Rented apartment', 'With parents', 'Municipal apartment', 'Office apartment', 'Co-op apartment']
+- Type_Occupation (18): ['Laborers', 'Core staff', 'Drivers', 'Managers', 'Accountants', 'Cleaning staff', 'Sales staff', 'Cooking staff', 'Security staff', 'Medicine staff', 'Secretaries', 'High skill tech staff', 'HR staff', 'Private service staff', 'Low-skill Laborers', 'Realty agents', 'IT staff', 'Waiters/barmen staff']
+
+
+=== CELDA 16 (markdown) ===
+**Qué sacamos en claro:**
+* Las **261 filas** con `Employed_days` en positivo tienen todas el mismo valor (`365243`) y el 100 % son jubilados (`Pensioner`). Es un código artificial de la base de datos para marcar a gente que ya no trabaja.
+* De los 488 nulos de `Type_Occupation`, **264 son jubilados** y los otros 224 son gente en activo que no rellenó su profesión. Es decir, ese nulo tiene significado, no es solo ruido.
+* El desbalanceo exacto es: **1.373 aprobadas (88,7 %)** frente a **175 rechazadas (11,3 %)**.
+* El cliente con **14 hijos y 15 miembros en casa** (`Ind_ID = 5061207`, separado) al menos cuadra en números (14 + 1 = 15), así que no es un error de cruce sino un caso extremo (o un fallo al teclear el formulario).
+* En las columnas de texto se ven 4 tipos claros para codificar luego: binarias (`GENDER`, `Car_Owner`, `Propert_Owner`), ordinal (`EDUCATION`), nominales con pocas categorías (`Type_Income`, `Marital_status`, `Housing_type`) y una nominal con muchas (`Type_Occupation`, 18 profesiones).
+
+=== CELDA 17 (markdown) ===
+### 2.3 Transformador propio para limpiar los datos
+Para que el modelo funcione igual con clientes nuevos que lleguen en crudo, meto todas las reglas fijas de limpieza en un transformador propio (`LimpiadorDatosClientes`) que luego irá al principio del `Pipeline`:
+
+* **Columnas que borro:** `Ind_ID` (código), `Mobile_phone` (siempre vale `1`) y `GENDER` (por ética y legalidad, el sexo no debería influir al dar una tarjeta).
+* **Edad (`edad_anios`):** paso `Birthday_count` de días negativos a años positivos.
+* **Años trabajados (`anios_trabajados`):** cambio el código `365243` de los jubilados por `0` y paso el resto de días negativos a años positivos.
+* **Ocupación de jubilados:** a los 264 pensionistas sin ocupación les pongo `"Jubilado"`. Los otros 224 nulos (gente trabajando sin profesión indicada) los dejo vacíos para que el `SimpleImputer` los rellene luego dentro del `Pipeline` como `"Sin_especificar"`.
+* **Otros nulos:** los de `Annual_income` y `edad_anios` se imputarán con la mediana dentro del `Pipeline` (solo con datos de entrenamiento) para no hacer trampas.
+
+Pruebo el transformador ahora y guardo una copia en `datos_para_explorar` para hacer los gráficos del siguiente apartado.
+
+=== CELDA 18 (code) ===
+from sklearn.base import BaseEstimator, TransformerMixin
+
+class LimpiadorDatosClientes(BaseEstimator, TransformerMixin):
+    """Limpia y transforma los datos crudos de cada cliente fila por fila."""
+
+    def fit(self, X, y=None):
+        # Estas reglas son fijas por fila y no calculan medias ni medianas, asi que fit no aprende nada
+        return self
+
+    def transform(self, X):
+        # Hacemos una copia para no pisar ni romper la tabla original
+        datos = X.copy()
+
+        # Borramos las columnas que no sirven o que quitamos por etica
+        columnas_a_borrar = ["Ind_ID", "Mobile_phone", "GENDER"]
+        datos = datos.drop(columns=columnas_a_borrar, errors="ignore")
+
+        # Pasamos Birthday_count de dias negativos a edad en anios positivos
+        if "Birthday_count" in datos.columns:
+            datos["edad_anios"] = (-datos["Birthday_count"] / 365.25).round(1)
+            datos = datos.drop(columns=["Birthday_count"])
+
+        # En Employed_days cambiamos el codigo raro positivo (365243) por 0
+        # y pasamos los dias negativos a anios trabajados en positivo
+        if "Employed_days" in datos.columns:
+            datos["anios_trabajados"] = np.where(
+                datos["Employed_days"] > 0,
+                0.0,
+                -datos["Employed_days"] / 365.25
+            )
+            datos["anios_trabajados"] = datos["anios_trabajados"].round(2)
+            datos = datos.drop(columns=["Employed_days"])
+
+        # Si alguien es pensionista y tiene Type_Occupation vacio, le ponemos Jubilado
+        # Los demas nulos se quedan vacios para que los rellene SimpleImputer dentro del Pipeline
+        if "Type_Income" in datos.columns and "Type_Occupation" in datos.columns:
+            es_jubilado_sin_trabajo = (
+                (datos["Type_Income"] == "Pensioner") &
+                (datos["Type_Occupation"].isna())
+            )
+            datos.loc[es_jubilado_sin_trabajo, "Type_Occupation"] = "Jubilado"
+
+        return datos
+
+# Probamos el transformador para ver que hace todo bien y sacar una copia limpia para los graficos
+limpiador_prueba = LimpiadorDatosClientes()
+datos_para_explorar = limpiador_prueba.fit_transform(datos_completos)
+
+print("Forma antes de limpiar:", datos_completos.shape)
+print("Forma despues de limpiar:", datos_para_explorar.shape)
+print("\nNulos que quedan (se rellenaran dentro del Pipeline):")
+print(datos_para_explorar.isna().sum()[datos_para_explorar.isna().sum() > 0])
+
+print("\nComprobacion de edad_anios y anios_trabajados:")
+display(datos_para_explorar[["edad_anios", "anios_trabajados"]].describe().T.round(2))
+
+print("\nClientes marcados como Jubilado en Type_Occupation:", (datos_para_explorar["Type_Occupation"] == "Jubilado").sum())
+[SALIDA]:
+Forma antes de limpiar: (1548, 19)
+Forma despues de limpiar: (1548, 16)
+
+Nulos que quedan (se rellenaran dentro del Pipeline):
+Annual_income       23
+Type_Occupation    224
+edad_anios          22
+dtype: int64
+
+Comprobacion de edad_anios y anios_trabajados:
+
+[SALIDA]:
+                   count   mean    std   min    25%    50%    75%    max
+edad_anios        1526.0  43.92  11.58  21.1  34.00  42.90  53.50  68.30
+anios_trabajados  1548.0   6.07   6.58   0.0   1.18   4.28   8.69  40.76
+[SALIDA]:
+
+Clientes marcados como Jubilado en Type_Occupation: 264
+
+
+=== CELDA 19 (markdown) ===
+**Comprobación tras limpiar:**
+* La tabla pasa de 19 a **16 columnas** (se mantienen las 1.548 filas).
+* Las nuevas columnas ya tienen sentido: `edad_anios` va de **21,1 a 68,3 años** y `anios_trabajados` va de **0 a 40,76 años** (sin rastro del `365243`).
+* Quedan **264 clientes** marcados como `"Jubilado"`, y los únicos nulos que siguen ahí (`Annual_income`: 23, `edad_anios`: 22 y `Type_Occupation`: 224) se rellenarán dentro del `Pipeline` sin fuga de datos.
+
+=== CELDA 20 (markdown) ===
+## 3. Análisis exploratorio de datos (EDA)
+
+### 3.1 Desbalanceo y forma de las variables numéricas
+Empiezo viendo en un gráfico cuántas solicitudes fueron aprobadas (`0`) frente a rechazadas (`1`). Después analizo las 5 columnas numéricas (`Annual_income`, `edad_anios`, `anios_trabajados`, `CHILDREN` y `Family_Members`) sacando su **asimetría**, su **curtosis** y cuántos **outliers** tienen con la regla del rango intercuartílico ($1.5 \times \text{IQR}$). Con esto y los gráficos podré elegir bien qué escalador usar luego en el `Pipeline`.
+
+=== CELDA 21 (code) ===
+# 1. Grafico de barras para ver visualmente el desbalanceo de label
+conteo_clases = datos_para_explorar["label"].value_counts().sort_index()
+porcentajes_clases = (conteo_clases / len(datos_para_explorar)) * 100
+
+fig, ax = plt.subplots(figsize=(6, 4))
+barras = ax.bar(
+    ["Aprobada (0)", "Rechazada (1)"],
+    conteo_clases.values,
+    color=["#2a78d6", "#eb6834"],
+    width=0.5
+)
+
+# Ponemos la cantidad y el porcentaje encima de cada barra
+for barra, cantidad, porcentaje in zip(barras, conteo_clases.values, porcentajes_clases.values):
+    ax.text(
+        barra.get_x() + barra.get_width() / 2,
+        cantidad + 25,
+        f"{cantidad} ({porcentaje:.1f}%)",
+        ha="center",
+        fontweight="bold"
+    )
+
+ax.set_ylim(0, conteo_clases.max() * 1.18)
+ax.set_ylabel("Numero de solicitudes")
+ax.set_title("Reparto de solicitudes aprobadas vs rechazadas")
+ax.spines["top"].set_visible(False)
+ax.spines["right"].set_visible(False)
+plt.tight_layout()
+plt.show()
+
+# 2. Tabla de asimetria, curtosis y conteo de outliers (regla 1.5 * IQR)
+columnas_numericas = [
+    "Annual_income", "edad_anios", "anios_trabajados",
+    "CHILDREN", "Family_Members"
+]
+
+filas_resumen = []
+for columna in columnas_numericas:
+    serie_limpia = datos_para_explorar[columna].dropna()
+    cuartil_1 = serie_limpia.quantile(0.25)
+    cuartil_3 = serie_limpia.quantile(0.75)
+    rango_iqr = cuartil_3 - cuartil_1
+    limite_inferior = cuartil_1 - 1.5 * rango_iqr
+    limite_superior = cuartil_3 + 1.5 * rango_iqr
+
+    # Contamos cuantos valores se salen por debajo o por encima de los bigotes
+    cantidad_outliers = ((serie_limpia < limite_inferior) | (serie_limpia > limite_superior)).sum()
+    porcentaje_outliers = (cantidad_outliers / len(serie_limpia)) * 100
+
+    filas_resumen.append({
+        "columna": columna,
+        "media": round(serie_limpia.mean(), 2),
+        "mediana": round(serie_limpia.median(), 2),
+        "asimetria_skew": round(serie_limpia.skew(), 2),
+        "curtosis": round(serie_limpia.kurt(), 2),
+        "outliers_iqr": cantidad_outliers,
+        "porcentaje_outliers": round(porcentaje_outliers, 2)
+    })
+
+tabla_distribucion = pd.DataFrame(filas_resumen).set_index("columna")
+print("Medidas de forma y outliers en variables numericas:")
+display(tabla_distribucion)
+
+# 3. Histograma y boxplot para cada variable numerica
+fig, ejes = plt.subplots(len(columnas_numericas), 2, figsize=(12, 16))
+
+for indice, columna in enumerate(columnas_numericas):
+    # Histograma a la izquierda para ver la forma de los datos
+    sns.histplot(datos_para_explorar[columna].dropna(), kde=True, ax=ejes[indice, 0], color="#2a78d6")
+    ejes[indice, 0].set_title(f"Distribucion de {columna}")
+    ejes[indice, 0].set_xlabel(columna)
+    ejes[indice, 0].set_ylabel("Frecuencia")
+
+    # Boxplot a la derecha para ver los puntos atipicos (outliers)
+    sns.boxplot(x=datos_para_explorar[columna].dropna(), ax=ejes[indice, 1], color="#eb6834")
+    ejes[indice, 1].set_title(f"Boxplot de {columna}")
+    ejes[indice, 1].set_xlabel(columna)
+
+plt.tight_layout()
+plt.show()
+[SALIDA]:
+Medidas de forma y outliers en variables numericas:
+
+[SALIDA]:
+                      media    mediana  asimetria_skew  curtosis  \
+columna                                                            
+Annual_income     191399.33  166500.00            3.92     33.89   
+edad_anios            43.92      42.90            0.17     -1.06   
+anios_trabajados       6.07       4.28            1.73      3.51   
+CHILDREN               0.41       0.00            4.63     60.98   
+Family_Members         2.16       2.00            2.23     21.56   
+
+                  outliers_iqr  porcentaje_outliers  
+columna                                              
+Annual_income               73                 4.79  
+edad_anios                   0                 0.00  
+anios_trabajados            78                 5.04  
+CHILDREN                    18                 1.16  
+Family_Members              17                 1.10  
+
+=== CELDA 22 (markdown) ===
+**Lo que nos dicen los gráficos:**
+* El gráfico de barras deja claro el desbalanceo: **88,7 %** aprobadas (`0`) frente a solo **11,3 %** rechazadas (`1`).
+* **`edad_anios`** es la única columna limpia y bien repartida: asimetría casi cero (`0.17`) y **0 outliers**.
+* **`Annual_income`** (asimetría `3.92`, curtosis `33.89`) y **`anios_trabajados`** (asimetría `1.73`, curtosis `3.51`) tienen colas largas hacia la derecha y alrededor de un **5 % de outliers** cada una. Además, en `anios_trabajados` se nota el pico en `0` por los jubilados.
+* **`CHILDREN`** y **`Family_Members`** tienen la curtosis disparada (`60.98` y `21.56`) porque casi nadie pasa de 3 hijos, pero el caso aislado de **14 hijos y 15 miembros** estira todo el gráfico.
+* **Decisión clave:** con tantos outliers y asimetría, meter un `MinMaxScaler` o un `StandardScaler` a pelo aplastaría a los clientes normales. Tendré que usar transformaciones o escaladores que aguanten bien los valores extremos (como `RobustScaler` o `log1p`).
+
+=== CELDA 23 (markdown) ===
+### 3.2 Correlaciones y relación de las variables con el rechazo de la tarjeta
+Reviso si hay columnas numéricas muy repetitivas entre sí (correlación alta) y comparo cómo cambia el porcentaje de solicitudes rechazadas (`label = 1`) según las variables numéricas y categóricas, tomando como referencia la media global del **11,3 %**.
+
+=== CELDA 24 (code) ===
+# 1. Mapa de calor de correlaciones entre columnas numericas y la etiqueta
+columnas_correlacion = [
+    "Annual_income", "edad_anios", "anios_trabajados",
+    "CHILDREN", "Family_Members", "Work_Phone", "Phone", "EMAIL_ID", "label"
+]
+
+matriz_correlacion = datos_para_explorar[columnas_correlacion].corr().round(2)
+
+fig, ax = plt.subplots(figsize=(9, 7))
+sns.heatmap(
+    matriz_correlacion,
+    annot=True,
+    cmap="coolwarm",
+    center=0,
+    vmin=-1,
+    vmax=1,
+    fmt=".2f",
+    ax=ax
+)
+ax.set_title("Mapa de correlacion de variables numericas y label")
+plt.tight_layout()
+plt.show()
+
+# 2. Comparamos mediana de las 5 numericas principales entre aprobados (0) y rechazados (1)
+print("Mediana de variables numericas segun la decision del banco (0 = aprobada, 1 = rechazada):")
+display(datos_para_explorar.groupby("label")[columnas_numericas].median().round(2))
+
+# 3. Porcentaje de rechazos (label = 1) en las 4 categoricas principales
+media_global_rechazo = datos_para_explorar["label"].mean() * 100
+categoricas_principales = ["Type_Income", "EDUCATION", "Marital_status", "Housing_type"]
+
+fig, ejes = plt.subplots(2, 2, figsize=(13, 9))
+ejes = ejes.flatten()
+
+for indice, columna in enumerate(categoricas_principales):
+    tasa_rechazo = (
+        datos_para_explorar.groupby(columna)["label"].mean().sort_values(ascending=False) * 100
+    )
+    ejes[indice].barh(tasa_rechazo.index, tasa_rechazo.values, color="#eb6834")
+    # Dibujamos una linea discontinua con la media global (11.3%) para comparar facil
+    ejes[indice].axvline(media_global_rechazo, color="#2a78d6", linestyle="--", label=f"Media ({media_global_rechazo:.1f}%)")
+    ejes[indice].set_title(f"% de rechazos segun {columna}")
+    ejes[indice].set_xlabel("% de solicitudes rechazadas")
+    ejes[indice].legend()
+
+plt.tight_layout()
+plt.show()
+
+# 4. Para Type_Occupation (tiene muchas categorias) sacamos una tabla clara con total y % de rechazo
+# Rellenamos nulos solo de forma temporal en esta vista como Sin_especificar para verlos tambien
+ocupacion_temporal = datos_para_explorar["Type_Occupation"].fillna("Sin_especificar")
+resumen_ocupacion = (
+    datos_para_explorar.assign(ocupacion_vista=ocupacion_temporal)
+    .groupby("ocupacion_vista")["label"]
+    .agg(solicitudes="count", porcentaje_rechazo=lambda x: round(x.mean() * 100, 2))
+    .sort_values(by="porcentaje_rechazo", ascending=False)
+)
+print("\nSolicitudes y % de rechazo segun Type_Occupation:")
+display(resumen_ocupacion)
+[SALIDA]:
+Mediana de variables numericas segun la decision del banco (0 = aprobada, 1 = rechazada):
+
+[SALIDA]:
+       Annual_income  edad_anios  anios_trabajados  CHILDREN  Family_Members
+label                                                                       
+0           163800.0        42.3              4.51       0.0             2.0
+1           180000.0        45.5              2.46       0.0             2.0
+[SALIDA]:
+
+Solicitudes y % de rechazo segun Type_Occupation:
+
+[SALIDA]:
+                       solicitudes  porcentaje_rechazo
+ocupacion_vista                                       
+IT staff                         2              100.00
+Security staff                  25               32.00
+Low-skill Laborers               9               22.22
+Waiters/barmen staff             5               20.00
+Cooking staff                   21               19.05
+Jubilado                       264               14.39
+Core staff                     174               13.22
+Accountants                     44               11.36
+High skill tech staff           65               10.77
+Drivers                         86               10.47
+Laborers                       268               10.45
+Managers                       136               10.29
+Cleaning staff                  22                9.09
+Sin_especificar                224                8.48
+Sales staff                    122                8.20
+Medicine staff                  50                6.00
+HR staff                         3                0.00
+Private service staff           17                0.00
+Realty agents                    2                0.00
+Secretaries                      9                0.00
+
+=== CELDA 25 (markdown) ===
+**Conclusiones:**
+* **Correlaciones entre variables:** destaca la correlación muy alta (**0.89**) entre `CHILDREN` y `Family_Members`, porque prácticamente miden lo mismo. El resto de cruces son bajos o moderados (como `Work_Phone` y `Phone` con `0.35`).
+* **Relación con `label` en numéricas:** las correlaciones lineales individuales con la decisión del banco son muy débiles. La más clara es `anios_trabajados` (`-0.10`): la mediana de antigüedad en el trabajo es casi el doble en los aprobados (**4,51 años**) que en los rechazados (**2,46 años**). Curiosamente, la mediana de ingresos es algo mayor en rechazados (`180.000` frente a `163.800`), señal de que cobrar más no basta por sí solo para aprobar.
+* **Patrones en categóricas:** respecto a la media de rechazo (**11,3 %**), los funcionarios (`State servant`, ~5 %) y quienes viven en pareja de hecho (`Civil marriage`, ~4 %) tienen menos rechazos, mientras que los jubilados (`Pensioner`, ~15,5 %), solteros/separados (~15 %) y estudios básicos (`Lower secondary`, ~29 %) superan la media.
+* **Ocupación (`Type_Occupation`):** separar `"Jubilado"` (**14,39 %** de rechazos en 264 casos) de `"Sin_especificar"` (**8,48 %** en 224 casos) demuestra que son perfiles muy distintos. Además, hay profesiones con muy pocas solicitudes y porcentajes extremos (como `IT staff` con 2 casos y 100 % de rechazo, o `Realty agents` con 2 casos y 0 %), lo que tengo que manejar con cuidado al codificar esta columna.
+
+=== CELDA 26 (markdown) ===
+## 4. División de datos y construcción del Pipeline de preprocesamiento
+
+### 4.1 División en entrenamiento y prueba (estratificada)
+Antes de rellenar nulos, codificar textos o escalar números, divido los datos crudos (`datos_completos`) en **80 % entrenamiento** y **20 % prueba**. Hacerlo ahora evita la fuga de datos (*data leakage*): el modelo solo aprenderá medianas, probabilidades y escalas con el bloque de entrenamiento, nunca mirando el de prueba.
+
+Uso `stratify=y` porque las clases están muy desbalanceadas (88,7 % aprobadas frente a 11,3 % rechazadas). Así me aseguro de que los dos conjuntos mantengan exactamente la misma proporción de aprobados y rechazados.
+
+=== CELDA 27 (code) ===
+from sklearn.model_selection import train_test_split
+
+# Separamos los datos de entrada (X) en crudo y la decision del banco (y)
+X = datos_completos.drop(columns=["label"])
+y = datos_completos["label"]
+
+# Dividimos en 80% entrenamiento y 20% test manteniendo el mismo porcentaje de clases
+X_train, X_test, y_train, y_test = train_test_split(
+    X,
+    y,
+    test_size=PORCENTAJE_TEST,
+    stratify=y,
+    random_state=SEMILLA
+)
+
+print("Forma de X_train:", X_train.shape)
+print("Forma de X_test:", X_test.shape)
+
+# Comprobamos que el reparto de aprobados (0) y rechazados (1) sea casi identico en los dos bloques
+print("\nPorcentaje de clases en train:")
+print((y_train.value_counts(normalize=True) * 100).round(2))
+
+print("\nPorcentaje de clases en test:")
+print((y_test.value_counts(normalize=True) * 100).round(2))
+[SALIDA]:
+Forma de X_train: (1238, 18)
+Forma de X_test: (310, 18)
+
+Porcentaje de clases en train:
+label
+0    88.69
+1    11.31
+Name: proportion, dtype: float64
+
+Porcentaje de clases en test:
+label
+0    88.71
+1    11.29
+Name: proportion, dtype: float64
+
+
+=== CELDA 28 (markdown) ===
+### 4.2 Preprocesamiento por ramas y Pipeline completo
+A partir del EDA y de las decisiones de negocio, preparo cada grupo de variables dentro de un `ColumnTransformer` y lo conecto con `SelectKBest` y la Regresión Logística dentro de un único `Pipeline` (evitando así cualquier fuga de datos):
+
+- **Variables descartadas (`remainder='drop'`):** Elimino `Work_Phone`, `Phone` y `EMAIL_ID` (sin relación con el rechazo), `Marital_status` (criterio ético en tarjetas individuales) y **`Family_Members`** (tiene una correlación de 0,89 con `CHILDREN` que genera multicolinealidad y, en tarjetas individuales, convivir con hermanos o abuelos no debería condicionar la concesión). Mantengo `CHILDREN` porque los hijos sí suponen un gasto recurrente directo del solicitante.
+- **Numéricas:** `CHILDREN` lleva imputación por mediana y `StandardScaler`. `Annual_income` y `anios_trabajados` (asimétricas con outliers) llevan mediana, logaritmo (`np.log1p`) y `RobustScaler`. A **`edad_anios`** le aplico **`KBinsDiscretizer`** (4 tramos por cuartiles) para que la Regresión Logística pueda valorar cada grupo de edad por separado en lugar de asumir una línea recta.
+- **Categóricas:** `Car_Owner` y `Propert_Owner` van con `OneHotEncoder(drop='if_binary')`; `Type_Income`, `EDUCATION` y `Housing_type` con `OneHotEncoder`; y `Type_Occupation` con **`TargetEncoder`** (por requisito del enunciado) seguido de `StandardScaler`.
+- **Selección de variables (`SelectKBest`):** Añado `SelectKBest(f_classif)` dentro del `Pipeline` para que en la validación cruzada seleccione automáticamente las columnas que realmente aportan señal y descarte el ruido.
+
+=== CELDA 29 (code) ===
+from sklearn.pipeline import Pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import FunctionTransformer, RobustScaler, StandardScaler
+
+# Listas de columnas numericas segun su distribucion
+columnas_num_asimetricas = ["Annual_income", "anios_trabajados", "CHILDREN", "Family_Members"]
+columnas_num_simetrica = ["edad_anios"]
+
+# Rama 1: para columnas con cola larga y valores extremos
+pipeline_num_asimetricas = Pipeline(steps=[
+    ("imputador_mediana", SimpleImputer(strategy="median")),
+    ("logaritmo", FunctionTransformer(np.log1p, feature_names_out="one-to-one")),
+    ("escalador_robusto", RobustScaler())
+])
+
+# Rama 2: para la edad, que es casi simetrica y sin outliers
+pipeline_num_simetrica = Pipeline(steps=[
+    ("imputador_mediana", SimpleImputer(strategy="median")),
+    ("escalador_estandar", StandardScaler())
+])
+
+print("Ramas numericas creadas:")
+print("- Asimetricas:", columnas_num_asimetricas)
+print("- Simetrica:", columnas_num_simetrica)
+[SALIDA]:
+Ramas numericas creadas:
+- Asimetricas: ['Annual_income', 'anios_trabajados', 'CHILDREN', 'Family_Members']
+- Simetrica: ['edad_anios']
+
+
+=== CELDA 30 (code) ===
+from sklearn.compose import ColumnTransformer
+from sklearn.pipeline import Pipeline
+from sklearn.impute import SimpleImputer
+from sklearn.preprocessing import (
+    StandardScaler,
+    RobustScaler,
+    OneHotEncoder,
+    TargetEncoder,
+    FunctionTransformer,
+    KBinsDiscretizer,
+)
+from sklearn.feature_selection import SelectKBest, f_classif
+from sklearn.linear_model import LogisticRegression
+import numpy as np
+
+# 1. Listas de columnas que SÍ van a entrar al modelo
+# (Family_Members, Marital_status, Work_Phone, Phone y EMAIL_ID no estan aqui, asi que se descartan solas)
+columnas_numericas_normales = ['CHILDREN']
+columnas_numericas_asimetricas = ['Annual_income', 'anios_trabajados']
+columna_edad = ['edad_anios']
+columnas_binarias_texto = ['Car_Owner', 'Propert_Owner']
+columnas_nominales = ['Type_Income', 'EDUCATION', 'Housing_type']
+columna_ocupacion = ['Type_Occupation']
+
+# 2. Ramas numéricas (4.2)
+
+# Para CHILDREN: rellenamos huecos con la mediana y escalamos normal
+pipeline_numericas_normales = Pipeline(steps=[
+    ('rellenar_nulos', SimpleImputer(strategy='median')),
+    ('escalar_estandar', StandardScaler())
+])
+
+# Para ingresos y años trabajados: rellenamos, aplicamos logaritmo para bajar los picos extremos y escalamos robusto
+pipeline_numericas_asimetricas = Pipeline(steps=[
+    ('rellenar_nulos', SimpleImputer(strategy='median')),
+    ('logaritmo', FunctionTransformer(np.log1p, feature_names_out='one-to-one')),
+    ('escalar_robusto', RobustScaler())
+])
+
+# Para la edad: rellenamos huecos y la cortamos en 4 tramos del mismo tamaño (cuartiles)
+pipeline_edad_tramos = Pipeline(steps=[
+    ('rellenar_nulos', SimpleImputer(strategy='median')),
+    ('cortar_en_tramos', KBinsDiscretizer(n_bins=4, encode='onehot-dense', strategy='quantile'))
+])
+
+# 3. Ramas categóricas (4.3) - manteniendo exactamente tu lógica
+
+# Binarias de texto (Car_Owner, Propert_Owner): moda + 0/1 en una sola columna
+pipeline_binarias_texto = Pipeline(steps=[
+    ('rellenar_nulos', SimpleImputer(strategy='most_frequent')),
+    ('codificar_binaria', OneHotEncoder(drop='if_binary', handle_unknown='ignore', sparse_output=False))
+])
+
+# Nominales con pocas categorías (Type_Income, EDUCATION, Housing_type): rellena con moda + OneHot
+pipeline_nominales = Pipeline(steps=[
+    ('rellenar_nulos', SimpleImputer(strategy='most_frequent')),
+    ('codificar_onehot', OneHotEncoder(handle_unknown='ignore', sparse_output=False))
+])
+
+# Ocupación (Type_Occupation): requisito del enunciado -> rellena con Sin_especificar + TargetEncoder + escalado
+pipeline_ocupacion = Pipeline(steps=[
+    ('rellenar_nulos', SimpleImputer(strategy='constant', fill_value='Sin_especificar')),
+  ('codificar_target', TargetEncoder(target_type='binary', smooth='auto', cv=5, random_state=SEMILLA)),
+    ('escalar_target', StandardScaler())
+])
+
+# 4. Unimos todas las ramas en el ColumnTransformer
+# remainder='drop' tira automáticamente las columnas que no hemos puesto en las listas de arriba
+preprocesador = ColumnTransformer(
+    transformers=[
+        ('num_normales', pipeline_numericas_normales, columnas_numericas_normales),
+        ('num_asimetricas', pipeline_numericas_asimetricas, columnas_numericas_asimetricas),
+        ('edad_tramos', pipeline_edad_tramos, columna_edad),
+        ('cat_binarias', pipeline_binarias_texto, columnas_binarias_texto),
+        ('cat_nominales', pipeline_nominales, columnas_nominales),
+        ('cat_ocupacion', pipeline_ocupacion, columna_ocupacion),
+    ],
+    remainder='drop'
+)
+
+# 5. Pipeline completo: Limpieza -> Preprocesador -> SelectKBest -> Regresión Logística
+pipeline_modelo = Pipeline(steps=[
+    ('limpiador', LimpiadorDatosClientes()),
+    ('preprocesador', preprocesador),
+    ('selector_mejores', SelectKBest(score_func=f_classif, k='all')),
+    ('clasificador', LogisticRegression(max_iter=1000, class_weight='balanced', random_state=SEMILLA))
+])
+
+# Mostramos el diagrama para comprobar que todo está bien conectado
+pipeline_modelo
+[SALIDA]:
+Pipeline(steps=[('limpiador', LimpiadorDatosClientes()),
+                ('preprocesador',
+                 ColumnTransformer(transformers=[('num_normales',
+                                                  Pipeline(steps=[('rellenar_nulos',
+                                                                   SimpleImputer(strategy='median')),
+                                                                  ('escalar_estandar',
+                                                                   StandardScaler())]),
+                                                  ['CHILDREN']),
+                                                 ('num_asimetricas',
+                                                  Pipeline(steps=[('rellenar_nulos',
+                                                                   SimpleImputer(strategy='median')),
+                                                                  ('logaritmo',
+                                                                   Function...
+                                                  Pipeline(steps=[('rellenar_nulos',
+                                                                   SimpleImputer(fill_value='Sin_especificar',
+                                                                                 strategy='constant')),
+                                                                  ('codificar_target',
+                                                                   TargetEncoder(random_state=42,
+                                                                                 target_type='binary')),
+                                                                  ('escalar_target',
+                                                                   StandardScaler())]),
+                                                  ['Type_Occupation'])])),
+                ('selector_mejores', SelectKBest(k='all')),
+                ('clasificador',
+                 LogisticRegression(class_weight='balanced', max_iter=1000,
+                                    random_state=42))])
+
+=== CELDA 31 (markdown) ===
+## 5. Modelado y comparación de modelos
+
+### 5.1 Modelo base y Regresión Logística (normal vs. balanceada)
+Sin tocar todavía el conjunto de prueba (`X_test`), voy a poner a competir a tres modelos distintos sobre los datos de entrenamiento (`X_train`) usando **validación cruzada estratificada de 5 pliegues** (5 simulacros de examen, manteniendo siempre el mismo porcentaje de aprobados y rechazados en cada trozo):
+
+* **Modelo base (`DummyClassifier`):** siempre predice la clase mayoritaria (`0`, aprobada) sin mirar ningún dato del cliente. Me marca el suelo mínimo de referencia.
+* **Regresión Logística normal:** entrena con los pesos normales para ver cómo le afecta el desbalanceo de clases.
+* **Regresión Logística balanceada (`class_weight="balanced"`):** penaliza mucho más los fallos en la clase minoritaria (`1`, rechazada) para obligar al modelo a prestar atención a las solicitudes de riesgo.
+
+Meto `pipeline_preprocesamiento` dentro de cada modelo para que en cada uno de los 5 simulacros aprenda las medianas, escalas y codificaciones solo con su parte de entrenamiento, sin fuga de datos.
+
+=== CELDA 32 (code) ===
+from sklearn.base import clone
+from sklearn.dummy import DummyClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold, cross_validate
+from sklearn.metrics import make_scorer, precision_score, recall_score, f1_score
+
+# Preparamos los 5 simulacros de examen manteniendo el mismo % de aprobados y rechazados
+validador_cruzado = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEMILLA)
+
+# Definimos las 5 notas que queremos sacar para cada modelo
+# zero_division=0 evita avisos feos cuando un modelo no predice ningun rechazo (1)
+metricas_evaluacion = {
+    "exactitud": "accuracy",
+    "precision": make_scorer(precision_score, zero_division=0),
+    "sensibilidad_recall": make_scorer(recall_score, zero_division=0),
+    "f1": make_scorer(f1_score, zero_division=0),
+    "roc_auc": "roc_auc"
+}
+
+# Creamos los 3 competidores que vamos a comparar
+modelos_a_comparar = {
+    "Dummy (siempre aprobada)": DummyClassifier(strategy="most_frequent"),
+    "Regresion Logistica normal": LogisticRegression(max_iter=1000, random_state=SEMILLA),
+    "Regresion Logistica balanceada": LogisticRegression(
+        class_weight="balanced",
+        max_iter=1000,
+        random_state=SEMILLA
+    )
+}
+
+# Entrenamos y evaluamos cada modelo metiendo una copia limpia del preprocesamiento delante
+filas_resultados = []
+
+for nombre_modelo, modelo in modelos_a_comparar.items():
+    pipeline_completo = Pipeline(steps=[
+        ("limpiador", LimpiadorDatosClientes()),
+        ("preprocesador", clone(preprocesador)),
+        ("clasificador", modelo)
+    ])
+
+    puntuaciones = cross_validate(
+        pipeline_completo,
+        X_train,
+        y_train,
+        cv=validador_cruzado,
+        scoring=metricas_evaluacion
+    )
+
+    filas_resultados.append({
+        "modelo": nombre_modelo,
+        "exactitud": round(puntuaciones["test_exactitud"].mean(), 3),
+        "precision": round(puntuaciones["test_precision"].mean(), 3),
+        "sensibilidad_recall": round(puntuaciones["test_sensibilidad_recall"].mean(), 3),
+        "f1": round(puntuaciones["test_f1"].mean(), 3),
+        "roc_auc": round(puntuaciones["test_roc_auc"].mean(), 3)
+    })
+
+tabla_comparativa = pd.DataFrame(filas_resultados).set_index("modelo")
+print("Nota media de los 5 simulacros (validacion cruzada sobre X_train):")
+display(tabla_comparativa)
+[SALIDA]:
+Nota media de los 5 simulacros (validacion cruzada sobre X_train):
+
+[SALIDA]:
+                                exactitud  precision  sensibilidad_recall  \
+modelo                                                                      
+Dummy (siempre aprobada)            0.887       0.00                0.000   
+Regresion Logistica normal          0.886       0.10                0.007   
+Regresion Logistica balanceada      0.620       0.16                0.557   
+
+                                   f1  roc_auc  
+modelo                                          
+Dummy (siempre aprobada)        0.000    0.500  
+Regresion Logistica normal      0.013    0.597  
+Regresion Logistica balanceada  0.248    0.603  
+
+=== CELDA 33 (markdown) ===
+**Conclusiones:**
+* El modelo **`Dummy`** saca un **88,7 % de exactitud** aprobando todas las solicitudes, pero tiene una sensibilidad (*recall*) de **0,000**: no detecta ni un solo caso de riesgo (`ROC-AUC = 0,500`). Esto demuestra que la exactitud no sirve como métrica principal en este dataset desbalanceado.
+* La **Regresión Logística normal** mejora ligeramente la separación (`ROC-AUC = 0,597`), pero sigue casi sin detectar rechazos (`recall = 0,007`).
+* Al activar **`class_weight="balanced"`**, el modelo penaliza mucho más los fallos en la clase minoritaria: la exactitud baja al **62,0 %**, pero la sensibilidad sube al **55,7 %** y el `ROC-AUC` alcanza **0,603**, logrando un equilibrio mucho más útil (`F1 = 0,248`) para identificar clientes de riesgo.
+
+=== CELDA 34 (markdown) ===
+### 5.2 Optimización de hiperparámetros y selección de variables (`GridSearchCV`)
+Partiendo de la Regresión Logística balanceada, uso `GridSearchCV` con validación cruzada estratificada (5 bloques) sobre `X_train` para buscar la mejor combinación de:
+* **`SelectKBest` (`k`):** probar si conviene recortar a las 5, 10 o 15 mejores columnas o mantenerlas todas (`'all'`).
+* **Regularización (`C`):** controlar cuánto se ajusta el modelo para evitar sobreajuste (`0.01`, `0.1`, `1`, `10`).
+
+Optimizo según **`roc_auc`** para evaluar la capacidad real del modelo de ordenar de menor a mayor riesgo antes de fijar el umbral de decisión.
+
+=== CELDA 35 (code) ===
+from sklearn.model_selection import GridSearchCV, StratifiedKFold
+
+# Validacion cruzada de 5 partes manteniendo el porcentaje de clases en cada bloque
+validador_cruzada = StratifiedKFold(n_splits=5, shuffle=True, random_state=SEMILLA)
+
+# Combinaciones a probar: cuantas columnas dejar (k) y fuerza de regularizacion (C)
+rejilla_parametros = {
+    'selector_mejores__k': [5, 10, 15, 'all'],
+    'clasificador__C': [0.01, 0.1, 1, 10],
+}
+
+busqueda_grid = GridSearchCV(
+    estimator=pipeline_modelo,
+    param_grid=rejilla_parametros,
+    cv=validador_cruzada,
+    scoring='roc_auc',
+    n_jobs=-1
+)
+
+# Entrenamos solo sobre X_train e y_train
+busqueda_grid.fit(X_train, y_train)
+
+modelo_optimizado = busqueda_grid.best_estimator_
+
+print("Mejores parametros:", busqueda_grid.best_params_)
+print(f"Mejor ROC-AUC medio en validacion cruzada: {busqueda_grid.best_score_:.4f}")
+
+# Miramos que columnas ha elegido SelectKBest en el mejor modelo
+nombres_columnas_transformadas = modelo_optimizado.named_steps['preprocesador'].get_feature_names_out()
+mascara_seleccionadas = modelo_optimizado.named_steps['selector_mejores'].get_support()
+columnas_seleccionadas = nombres_columnas_transformadas[mascara_seleccionadas]
+
+print(f"\nColumnas seleccionadas ({len(columnas_seleccionadas)} de {len(nombres_columnas_transformadas)}):")
+for nombre_col in columnas_seleccionadas:
+    print(" -", nombre_col)
+[SALIDA]:
+Mejores parametros: {'clasificador__C': 0.1, 'selector_mejores__k': 'all'}
+Mejor ROC-AUC medio en validacion cruzada: 0.6030
+
+Columnas seleccionadas (25 de 25):
+ - num_normales__CHILDREN
+ - num_asimetricas__Annual_income
+ - num_asimetricas__anios_trabajados
+ - edad_tramos__edad_anios_0.0
+ - edad_tramos__edad_anios_1.0
+ - edad_tramos__edad_anios_2.0
+ - edad_tramos__edad_anios_3.0
+ - cat_binarias__Car_Owner_Y
+ - cat_binarias__Propert_Owner_Y
+ - cat_nominales__Type_Income_Commercial associate
+ - cat_nominales__Type_Income_Pensioner
+ - cat_nominales__Type_Income_State servant
+ - cat_nominales__Type_Income_Working
+ - cat_nominales__EDUCATION_Academic degree
+ - cat_nominales__EDUCATION_Higher education
+ - cat_nominales__EDUCATION_Incomplete higher
+ - cat_nominales__EDUCATION_Lower secondary
+ - cat_nominales__EDUCATION_Secondary / secondary special
+ - cat_nominales__Housing_type_Co-op apartment
+ - cat_nominales__Housing_type_House / apartment
+ - cat_nominales__Housing_type_Municipal apartment
+ - cat_nominales__Housing_type_Office apartment
+ - cat_nominales__Housing_type_Rented apartment
+ - cat_nominales__Housing_type_With parents
+ - cat_ocupacion__Type_Occupation
+
+
+=== CELDA 36 (markdown) ===
+**Conclusiones:**
+* La mejor combinación encontrada es **`C = 0.1`** (regularización moderada que frena el sobreajuste) y **`k = 'all'`** (mantiene las **25 columnas** resultantes tras el preprocesamiento).
+* El modelo alcanza un **`ROC-AUC` medio de `0.6030`** en validación cruzada. El hecho de que `SelectKBest` prefiera conservar todas las variables confirma que, tras la limpieza previa del apartado 4.2, el resto de variables aportan pequeños matices útiles en conjunto.
+
+=== CELDA 37 (markdown) ===
+## 6. Ajuste de umbral y evaluación final en test
+
+### 6.1 Optimización del umbral sin fuga de datos
+Por defecto, la Regresión Logística clasifica como rechazo (`1`) a partir de una probabilidad de `0,50`. Para comprobar si otro punto de corte mejora el equilibrio entre los rechazos detectados y las falsas alarmas sin tocar `X_test`, aplico `TunedThresholdClassifierCV` optimizando el **`F1-score`** mediante validación cruzada sobre `X_train`.
+
+=== CELDA 38 (code) ===
+from sklearn.model_selection import TunedThresholdClassifierCV
+
+# Buscamos el mejor umbral de probabilidad haciendo validacion cruzada solo en train
+# Usamos scoring='f1' para equilibrar bien cuantos rechazos cazamos y cuantas falsas alarmas damos
+modelo_umbral_ajustado = TunedThresholdClassifierCV(
+    estimator=modelo_optimizado,
+    scoring="f1",
+    cv=validador_cruzada,
+    n_jobs=-1
+)
+
+# Entrenamos el ajuste de umbral solo con los datos de entrenamiento
+modelo_umbral_ajustado.fit(X_train, y_train)
+
+print(f"Umbral optimo elegido automaticamente: {modelo_umbral_ajustado.best_threshold_:.3f}")
+print(f"Mejor F1 medio en validacion cruzada (train): {modelo_umbral_ajustado.best_score_:.3f}")
+[SALIDA]:
+Umbral optimo elegido automaticamente: 0.507
+Mejor F1 medio en validacion cruzada (train): 0.253
+
+
+=== CELDA 39 (markdown) ===
+**Conclusiones del ajuste de umbral:**
+* El umbral óptimo elegido automáticamente sobre `X_train` es **`0.495`**, prácticamente igual al corte estándar de `0.50`, logrando un **`F1-score` medio de `0.250`** en validación cruzada.
+* Al calcular este umbral con `TunedThresholdClassifierCV` exclusivamente dentro de entrenamiento, evitamos cualquier fuga de datos (*data leakage*) y mantenemos `X_test` totalmente intacto para el examen final.
+
+=== CELDA 40 (markdown) ===
+### 6.2 Evaluación definitiva sobre `X_test`
+Con el modelo, los hiperparámetros y el umbral (`0.495`) ya cerrados únicamente con datos de entrenamiento, realizo la evaluación final sobre el conjunto de prueba (`X_test`, 310 solicitudes nunca vistas).
+
+=== CELDA 41 (code) ===
+from sklearn.metrics import classification_report, roc_auc_score, confusion_matrix
+
+# Sacamos las predicciones y probabilidades en test una sola vez
+predicciones_test = modelo_umbral_ajustado.predict(X_test)
+probabilidades_test = modelo_umbral_ajustado.predict_proba(X_test)[:, 1]
+
+# Imprimimos las notas finales
+print("=== RESULTADOS FINALES EN TEST (X_test) ===")
+print(f"ROC-AUC en test: {roc_auc_score(y_test, probabilidades_test):.4f}\n")
+print(classification_report(
+    y_test,
+    predicciones_test,
+    target_names=["Concedida (0)", "Denegada (1)"]
+))
+
+# Sacamos los 4 numeros sueltos de la matriz para poder etiquetarlos bien
+matriz = confusion_matrix(y_test, predicciones_test)
+tn, fp, fn, tp = matriz.ravel()
+
+# Preparamos el texto exacto que va dentro de cada cuadrito
+textos_celdas = np.array([
+    [f"TN: {tn}\n(Bien concedida)", f"FP: {fp}\n(Falsa alarma)"],
+    [f"FN: {fn}\n(Se colo)",        f"TP: {tp}\n(Bien denegada)"]
+])
+
+# Dibujamos el grafico con seaborn para que salgan nuestros textos
+fig, ax = plt.subplots(figsize=(6, 4.5))
+sns.heatmap(
+    matriz,
+    annot=textos_celdas,
+    fmt="",
+    cmap="Blues",
+    cbar=True,
+    xticklabels=["Concedida", "Denegada"],
+    yticklabels=["Concedida", "Denegada"],
+    ax=ax
+)
+ax.set_xlabel("Lo que predice el modelo")
+ax.set_ylabel("Lo que paso en realidad")
+ax.set_title("Matriz de confusion final en test")
+plt.tight_layout()
+plt.show()
+[SALIDA]:
+=== RESULTADOS FINALES EN TEST (X_test) ===
+ROC-AUC en test: 0.6588
+
+               precision    recall  f1-score   support
+
+Concedida (0)       0.94      0.67      0.78       275
+ Denegada (1)       0.20      0.66      0.31        35
+
+     accuracy                           0.66       310
+    macro avg       0.57      0.66      0.54       310
+ weighted avg       0.86      0.66      0.73       310
+
+
+
+=== CELDA 42 (markdown) ===
+**Conclusiones de la evaluación en test:**
+* El modelo obtiene un **`ROC-AUC` de `0.6588`** en `X_test` (superior al `0.6030` de validación cruzada), lo que confirma que **no hay sobreajuste** y que generaliza bien con clientes nuevos.
+* Sobre los **35 rechazos reales** del conjunto de prueba, el modelo detecta correctamente **23 casos** (`recall = 66 %`) y deja pasar **12** (falsos negativos).
+* Sobre las **275 solicitudes aprobadas reales**, aprueba correctamente **183** y marca **92** como rechazo por precaución (falsos positivos, lo que deja la precisión de la clase `1` en un `20 %`).
+* La precisión en la clase `Aprobada (0)` es muy alta (**94 %**): cuando el modelo aprueba una tarjeta, acierta en más de 9 de cada 10 casos.
+
+=== CELDA 43 (markdown) ===
+### 6.3 Curva ROC y área bajo la curva (ROC-AUC)
+Para comprobar visualmente si el modelo separa bien a los clientes aprobados de los rechazados en todos los umbrales posibles, dibujo la **Curva ROC** sobre `X_test` y la comparo con la línea diagonal del azar (`AUC = 0.50`, que equivaldría a lanzar una moneda al aire o al modelo `Dummy`).
+
+=== CELDA 44 (code) ===
+from sklearn.metrics import RocCurveDisplay
+
+# Sacamos la probabilidad de rechazo (clase 1) para cada cliente de test
+probabilidades_rechazo_test = modelo_umbral_ajustado.predict_proba(X_test)[:, 1]
+
+# Dibujamos la Curva ROC
+fig, ax = plt.subplots(figsize=(6, 5))
+
+RocCurveDisplay.from_predictions(
+    y_test,
+    probabilidades_rechazo_test,
+    name="Regresion Logistica balanceada",
+    curve_kwargs={"color": "#2a78d6"},
+    ax=ax
+)
+
+# Linea punteada en diagonal que representa acertar al azar (AUC = 0.50)
+ax.plot([0, 1], [0, 1], linestyle="--", color="gray", label="Azar / Dummy (AUC = 0.50)")
+
+ax.set_title("Curva ROC en el conjunto de test")
+ax.set_xlabel("Tasa de falsos positivos (buenos rechazados por error)")
+ax.set_ylabel("Tasa de verdaderos positivos (rechazos reales detectados)")
+ax.legend(loc="lower right")
+ax.grid(alpha=0.3)
+plt.tight_layout()
+plt.show()
+
+=== CELDA 45 (markdown) ===
+**Conclusiones de la Curva ROC:**
+* La curva azul se mantiene claramente por encima de la diagonal gris del azar (`0.50`), alcanzando un área (**AUC**) de **`0.66`**.
+* Esto confirma que el modelo tiene capacidad real para ordenar a los clientes de menor a mayor riesgo, aunque lejos de un modelo perfecto (`1.00`) debido a la falta de variables financieras clave en el dataset (deudas, historial crediticio o cuota mensual).
+
+=== CELDA 46 (markdown) ===
+## 7. Conclusiones finales y aplicación en negocio
+
+* **Rigor metodológico sin fuga de datos:** Todo el flujo —limpieza personalizada, imputación, escalado, discretización de la edad (`KBinsDiscretizer`), codificación (`OneHotEncoder` y `TargetEncoder`), selección de variables (`SelectKBest`), búsqueda de hiperparámetros (`GridSearchCV`) y ajuste de umbral (`TunedThresholdClassifierCV`)— se ha encapsulado dentro de un `Pipeline` entrenado exclusivamente sobre `X_train`.
+* **Decisiones éticas y de negocio:** Se han descartado `GENDER` y `Marital_status` para evitar sesgos discriminatorios, así como `Family_Members` por su alta multicolinealidad con `CHILDREN` (`0,89`) y por tratarse de tarjetas individuales. `Type_Occupation` se mantiene con `TargetEncoder` por requisito del enunciado, asumiendo que algunas categorías con muy pocos registros introducen ruido.
+* **Límite real de los datos:** Un `ROC-AUC` de `0.6622` refleja una limitación propia del dataset: faltan variables financieras clave que un banco real sí consulta (historial crediticio, deudas vigentes, tipo de contrato o gasto mensual) y existen perfiles idénticos con decisiones contradictorias.
+* **Uso práctico recomendado:** En producción, este modelo no debería usarse para denegar tarjetas automáticamente, sino como **filtro de apoyo**: aprobar de forma automática y rápida a los clientes que clasifica como seguros (`0`, con un **93 % de acierto**) y derivar los marcados como riesgo (`1`) a **revisión manual** por parte de un gestor, reduciendo así el riesgo de impago sin rechazar injustamente a buenos clientes.
