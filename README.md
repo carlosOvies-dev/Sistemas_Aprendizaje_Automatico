@@ -7,7 +7,7 @@ Repositorio con las prácticas y proyectos desarrollados en la asignatura de **S
 | Carpeta | Práctica | Descripción breve | Estado |
 | :--- | :--- | :--- | :--- |
 | [`01_taxis_ny`](./01_taxis_ny) | Análisis de taxis de Nueva York | Limpieza de datos, redes neuronales con embeddings (`ModeloEntrenamiento`), PCA en 2D y análisis de anomalías (JFK). | Completada |
-| [`02_tarjetas_credito`](./02_tarjetas_credito) | Tarjetas de crédito | Proyecto en desarrollo. | En progreso |
+| [`02_tarjetas_credito`](./02_tarjetas_credito) | Modelo de aprobación de tarjetas de crédito | Pipeline completo en Scikit-learn sin fuga de datos, transformador propio, `TargetEncoder`, `GridSearchCV`, ajuste de umbral y evaluación con Curva ROC. | Completada |
 
 ## Tecnologías y herramientas
 
@@ -19,5 +19,11 @@ Repositorio con las prácticas y proyectos desarrollados en la asignatura de **S
 
 1. Clonar el repositorio:
    ```bash
-   git clone [https://github.com/carlosOvies-dev/Sistemas_Aprendizaje_Automatico.git](https://github.com/carlosOvies-dev/Sistemas_Aprendizaje_Automatico.git)
+   git clone https://github.com/carlosOvies-dev/Sistemas_Aprendizaje_Automatico.git
    cd Sistemas_Aprendizaje_Automatico
+   ```
+2. Entrar en la carpeta de la práctica que quieras ejecutar y sincronizar el entorno con `uv`:
+   ```bash
+   cd 02_tarjetas_credito
+   uv sync
+   ```
